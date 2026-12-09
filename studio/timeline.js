@@ -1,6 +1,7 @@
 // Interactive Keyframe Timeline + Clip & FX Event Inspector for PixelFX Studio.
 
 import { PALETTE_PRESETS, createSlot, createFxEvent } from "./renderer.js";
+import { ACTION_PRESETS } from "./actions.js";
 
 const PX_PER_SEC = 120;
 const SNAP_STEP = 0.05;
@@ -304,6 +305,7 @@ export class TimelineUI {
       diamond.addEventListener("pointerdown", (e) => {
         e.stopPropagation();
         e.preventDefault();
+        this.cb.onBeforeMutate?.();
         this.selectedType = "event";
         this.selectedId = ev.id;
         this.dragState = {
@@ -358,6 +360,7 @@ export class TimelineUI {
     });
 
     head.querySelector(".btn-toggle").addEventListener("click", () => {
+      this.cb.onBeforeMutate?.();
       slot.enabled = !slot.enabled;
       this.engine.seek(this.engine.elapsed);
       this.render();
@@ -365,6 +368,7 @@ export class TimelineUI {
     });
 
     head.querySelector(".btn-dup").addEventListener("click", () => {
+      this.cb.onBeforeMutate?.();
       const idx = this.engine.slots.findIndex((s) => s.id === slot.id);
       const copy = createSlot(slot.side, slot.fxId, {
         ...slot,
@@ -382,6 +386,7 @@ export class TimelineUI {
     });
 
     head.querySelector(".btn-del").addEventListener("click", () => {
+      this.cb.onBeforeMutate?.();
       this.engine.slots = this.engine.slots.filter((s) => s.id !== slot.id);
       if (this.selectedType === "slot" && this.selectedId === slot.id) {
         this.selectedType = null;
@@ -438,6 +443,7 @@ export class TimelineUI {
     handleL.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       e.preventDefault();
+      this.cb.onBeforeMutate?.();
       selectVisual();
       this.dragState = {
         kind: "trim-left",
@@ -456,6 +462,7 @@ export class TimelineUI {
     handleR.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       e.preventDefault();
+      this.cb.onBeforeMutate?.();
       selectVisual();
       this.dragState = {
         kind: "trim-right",
@@ -474,6 +481,7 @@ export class TimelineUI {
     clip.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       e.preventDefault();
+      this.cb.onBeforeMutate?.();
       selectVisual();
       this.dragState = {
         kind: "clip",
@@ -539,6 +547,7 @@ export class TimelineUI {
           this.cb.onChanged?.();
         });
         this.elInspector.querySelector('[data-insp="ev-del"]').addEventListener("click", () => {
+          this.cb.onBeforeMutate?.();
           this.engine.events = this.engine.events.filter((x) => x.id !== ev.id);
           this.selectedType = null;
           this.selectedId = null;
@@ -561,6 +570,9 @@ export class TimelineUI {
         const palOpts = PALETTE_PRESETS.map(
           (p) => `<option value="${p.key}" ${p.key === slot.paletteKey ? "selected" : ""}>${p.label}</option>`
         ).join("");
+        const actionOpts = ACTION_PRESETS.map(
+          (a) => `<option value="${a.id}" ${a.id === (slot.action || "auto") ? "selected" : ""}>${a.label}</option>`
+        ).join("");
         this.elInspector.innerHTML = `
           <div class="insp-head">
             <span class="insp-title" title="${fx ? fx.name : slot.fxId}">${fx ? fx.name : slot.fxId}</span>
@@ -579,6 +591,9 @@ export class TimelineUI {
             </label>
             <label>Trễ (Delay s)
               <input type="number" data-insp="delay" min="0" max="30" step="0.05" value="${slot.delay.toFixed(2)}" />
+            </label>
+            <label class="insp-span-2">Động tác nhân vật (Action Preset)
+              <select data-insp="action">${actionOpts}</select>
             </label>
             <label>Tốc độ riêng
               <input type="number" data-insp="speed" min="0.25" max="3" step="0.05" value="${Number(slot.speed || 1).toFixed(2)}" />
@@ -671,8 +686,15 @@ export class TimelineUI {
         };
 
         bind('[data-insp="side"]', "change", (e) => {
+          this.cb.onBeforeMutate?.();
           slot.side = e.target.value;
           this.render();
+          this.cb.onChanged?.();
+        });
+        bind('[data-insp="action"]', "change", (e) => {
+          this.cb.onBeforeMutate?.();
+          slot.action = e.target.value;
+          this.engine.seek(this.engine.elapsed);
           this.cb.onChanged?.();
         });
         bind('[data-insp="delay"]', "change", (e) => {
@@ -804,6 +826,7 @@ export class TimelineUI {
           this.engine.seek(this.engine.elapsed);
         });
         bind('[data-insp="dup"]', "click", () => {
+          this.cb.onBeforeMutate?.();
           const idx = this.engine.slots.findIndex((s) => s.id === slot.id);
           const copy = createSlot(slot.side, slot.fxId, {
             ...slot,
@@ -819,12 +842,14 @@ export class TimelineUI {
           this.cb.onChanged?.();
         });
         bind('[data-insp="toggle"]', "click", () => {
+          this.cb.onBeforeMutate?.();
           slot.enabled = !slot.enabled;
           this.engine.seek(this.engine.elapsed);
           this.render();
           this.cb.onChanged?.();
         });
         bind('[data-insp="del"]', "click", () => {
+          this.cb.onBeforeMutate?.();
           this.engine.slots = this.engine.slots.filter((s) => s.id !== slot.id);
           this.selectedType = null;
           this.selectedId = null;

@@ -12,11 +12,13 @@ import {
   green,
   blue,
   Target,
-  READY,
   poseAt,
 } from "../src/core/index.js";
 import { effects as staticEffects, categories as repoCategories } from "../src/fx/index.js";
 import { drawRiggedHero, drawRiggedEnemy } from "./skins.js";
+import { buildIdleBreathPose, evaluateActionPose, inferActionForEffect } from "./actions.js";
+
+export { buildIdleBreathPose, evaluateActionPose };
 
 export const STAGE_W = 640;
 export const STAGE_H = 360;
@@ -388,6 +390,7 @@ export function createSlot(side, fxId = null, overrides = {}) {
     flipX: side === "enemy",
     paletteKey: "default",
     layer: "auto",
+    action: "auto",
     enabled: true,
     ...overrides,
   };
@@ -404,34 +407,8 @@ export function createFxEvent(type, time = 0.2, overrides = {}) {
   };
 }
 
-// Idle breathing pose track (2.0s seamless cycle)
-const BREATH_LO = { ...READY, crouch: 2.6, lean: 0.6, hy: 0.06, turn: 0.04, fx: 10, fy: -20, bx: 8, by: -20 };
-const BREATH_HI = { ...READY, crouch: 1.5, lean: -0.3, hy: -0.06, turn: 0.14, fx: 10.5, fy: -21.5, bx: 8.5, by: -21.5 };
-const BREATH_TRACK = [
-  [0.0, BREATH_LO, "out"],
-  [1.0, BREATH_HI, "in"],
-  [2.0, BREATH_LO, "out"],
-];
-
-// Universal attack choreography for any effect without its own act.poses
-const UNI_WINDUP = { ...READY, crouch: 5, lean: -4, x: -3, fx: -8, fy: -32, bx: 8, by: -22, armsFront: true, sa: -2.4 };
-const UNI_STRIKE = { ...READY, crouch: 3, lean: 5, x: 11, fx: 21, fy: -21, bx: -6, by: -18, ffx: 12, fbx: -9, sa: 0.55 };
-const UNI_FOLLOW = { ...UNI_STRIKE, crouch: 2, lean: 3, x: 9, fx: 18, fy: -22, sa: 0.75 };
-
-export function buildIdleBreathPose(clock) {
-  const t = ((clock % 2.0) + 2.0) % 2.0;
-  return poseAt(BREATH_TRACK, t);
-}
-
 export function buildAttackPose(localT, hasWeapon = false) {
-  const track = [
-    [-0.28, BREATH_LO],
-    [-0.08, hasWeapon ? UNI_WINDUP : { ...UNI_WINDUP, weapon: undefined }],
-    [0.06, hasWeapon ? UNI_STRIKE : { ...UNI_STRIKE, weapon: undefined }, "snap"],
-    [0.36, hasWeapon ? UNI_FOLLOW : { ...UNI_FOLLOW, weapon: undefined }, "out"],
-    [0.82, BREATH_LO, "out"],
-  ];
-  return poseAt(track, localT);
+  return evaluateActionPose("h-slash", localT, 0.85, { useBuiltinWeapon: hasWeapon }).pose;
 }
 
 export class ComboEngine {
@@ -461,7 +438,61 @@ export class ComboEngine {
     this.enemyTarget = new Target(0, 5);
     this.triggeredHits = new Set();
     this.runners = new Map();
+    this.preview = null;
+    this.previewAction = "auto";
     this.reset();
+  }
+
+  startPreview(fxId) {
+    const fx = this.effectsMap.get(fxId);
+    if (!fx) return;
+    const isFullScreen = fx.meta.size?.[0] >= 320 && fx.meta.size?.[1] >= 180;
+    const isGround = fx.meta.bg === "ground";
+    const px = isFullScreen ? STAGE_W / 2 : this.heroPos.x + 115;
+    const py = isFullScreen ? STAGE_H / 2 : isGround ? this.heroPos.y : this.heroPos.y - 20;
+    const slot = createSlot("hero", fxId, { x: px, y: py, flipX: false });
+    const runner = new SlotRunner(slot, fx);
+    runner.step(0, 0);
+    this.preview = {
+      fxId,
+      fx,
+      slot,
+      runner,
+      elapsed: 0,
+      wait: 0,
+      duration: getRawEffectDuration(fx),
+      target: new Target(0, 5),
+      hitDone: false,
+    };
+  }
+
+  stopPreview() {
+    this.preview = null;
+  }
+
+  stepPreview(dt) {
+    const pv = this.preview;
+    if (!pv || dt <= 0) return;
+    if (pv.elapsed >= pv.duration) {
+      pv.wait += dt;
+      pv.target.step(dt);
+      if (pv.wait >= 0.35) {
+        pv.runner = new SlotRunner(pv.slot, pv.fx);
+        pv.runner.step(0, 0);
+        pv.elapsed = 0;
+        pv.wait = 0;
+        pv.hitDone = false;
+      }
+      return;
+    }
+    pv.elapsed += dt;
+    pv.runner.step(dt, pv.elapsed);
+    const hitT = pv.fx.mod?.act?.hits?.[0]?.t ?? 0.1;
+    if (!pv.hitDone && pv.elapsed >= hitT) {
+      pv.hitDone = true;
+      pv.target.hit({ push: 2.0, straw: 12, flash: 0.08, shiver: 0.18 });
+    }
+    pv.target.step(dt);
   }
 
   getActiveSlots() {
@@ -609,6 +640,29 @@ export class ComboEngine {
 
   getHeroPose(isExport = false) {
     const yaw = this.getFacingYaw(this.heroSkin.config.facing);
+    const useBuiltinWeapon = !(this.heroSkin.config.mode === "parts" && this.heroSkin.processed.parts.weapon);
+
+    // Stage Preview Mode: play matching martial arts demo pose with the previewed effect
+    if (this.preview && !isExport) {
+      const pv = this.preview;
+      const actChoice = this.previewAction || "auto";
+      if (actChoice === "auto" && pv.fx?.mod?.act?.poses?.length) {
+        const actPose = poseAt(pv.fx.mod.act.poses, pv.elapsed);
+        return {
+          pose: {
+            ...actPose,
+            x: Math.max(-14, Math.min(24, actPose.x ?? 0)),
+            y: Math.max(-14, Math.min(4, actPose.y ?? 0)),
+            yaw,
+          },
+          animState: pv.elapsed >= 0 && pv.elapsed <= 0.45 ? "attack" : "idle",
+        };
+      }
+      const resolved = actChoice === "auto" ? inferActionForEffect(pv.fx) : actChoice;
+      const ev = evaluateActionPose(resolved, pv.elapsed, pv.duration, { useBuiltinWeapon });
+      return { pose: { ...ev.pose, yaw }, animState: ev.animState };
+    }
+
     const clock = this.playing || this.elapsed > 0 || isExport ? this.effectTime : this.idleClock;
     let pose = buildIdleBreathPose(clock);
     let animState = "idle";
@@ -619,20 +673,25 @@ export class ComboEngine {
         .sort((a, b) => a.delay - b.delay);
 
       for (const s of heroSlots) {
+        const { playDur, speed } = this.getSlotTrimBounds(s);
         const localT = this.effectTime - (Number(s.delay) || 0);
-        if (localT >= -0.32 && localT <= 0.85) {
+        if (localT >= -0.28 && localT <= Math.max(0.85, playDur + 0.15)) {
           const fx = this.effectsMap.get(s.fxId);
-          if (fx?.mod?.act?.poses?.length) {
-            const actPose = poseAt(fx.mod.act.poses, localT * (Number(s.speed) || 1));
+          const actionId = s.action || "auto";
+          if (actionId === "auto" && fx?.mod?.act?.poses?.length) {
+            const actPose = poseAt(fx.mod.act.poses, localT * speed);
             pose = {
               ...actPose,
-              x: Math.max(-14, Math.min(20, actPose.x ?? 0)),
+              x: Math.max(-14, Math.min(24, actPose.x ?? 0)),
               y: Math.max(-14, Math.min(4, actPose.y ?? 0)),
             };
+            animState = localT >= 0 && localT <= 0.42 ? "attack" : "idle";
           } else {
-            pose = buildAttackPose(localT, false);
+            const resolved = actionId === "auto" ? inferActionForEffect(fx) : actionId;
+            const ev = evaluateActionPose(resolved, localT, playDur, { useBuiltinWeapon });
+            pose = ev.pose;
+            animState = ev.animState;
           }
-          animState = localT >= 0 && localT <= 0.42 ? "attack" : "idle";
           break;
         }
       }
@@ -706,21 +765,31 @@ export class ComboEngine {
       }
     }
 
-    const [sx, sy] = this.getShakeOffset();
+    const [sx, sy] = this.preview && !transparent ? [0, 0] : this.getShakeOffset();
     ctx.translate(offsetX + sx, offsetY + sy);
 
-    const active = this.getActiveSlots();
+    const isPreviewRender = !!(this.preview && !transparent);
+    const active = isPreviewRender ? [] : this.getActiveSlots();
 
     // 1. Back layer
-    for (const s of active) {
-      const r = this.runners.get(s.id);
-      if (r) r.drawPass(ctx, "back");
+    if (isPreviewRender) {
+      this.preview.runner.drawPass(ctx, "back");
+    } else {
+      for (const s of active) {
+        const r = this.runners.get(s.id);
+        if (r) r.drawPass(ctx, "back");
+      }
     }
 
     // 2. Articulated Hero Puppet & Spring Straw Dummy (Y-sorted in Top-Down mode)
     if (includeCharacters) {
       const { pose: heroPose, animState } = this.getHeroPose(transparent);
-      const clock = this.playing || this.elapsed > 0 || transparent ? this.effectTime : this.idleClock;
+      const clock = isPreviewRender
+        ? this.preview.elapsed
+        : this.playing || this.elapsed > 0 || transparent
+        ? this.effectTime
+        : this.idleClock;
+      const targetObj = isPreviewRender ? this.preview.target : this.enemyTarget;
 
       const drawHero = () => {
         if (!transparent) {
@@ -738,7 +807,7 @@ export class ComboEngine {
           ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
           ctx.fillRect(Math.round(this.enemyPos.x - 11), Math.round(this.enemyPos.y - 1), 22, 3);
         }
-        drawRiggedEnemy(ctx, this.enemySkin, this.enemyPos, this.enemyTarget, clock, {
+        drawRiggedEnemy(ctx, this.enemySkin, this.enemyPos, targetObj, clock, {
           isExport: transparent,
         });
       };
@@ -753,15 +822,19 @@ export class ComboEngine {
     }
 
     // 3. Front layer
-    for (const s of active) {
-      const r = this.runners.get(s.id);
-      if (r) r.drawPass(ctx, "front");
+    if (isPreviewRender) {
+      this.preview.runner.drawPass(ctx, "front");
+    } else {
+      for (const s of active) {
+        const r = this.runners.get(s.id);
+        if (r) r.drawPass(ctx, "front");
+      }
     }
 
     ctx.restore();
 
-    // 4. Interactive anchors & selection outlines
-    if (showAnchors && !transparent) {
+    // 4. Interactive anchors & selection outlines (hidden during non-destructive preview)
+    if (showAnchors && !transparent && !isPreviewRender) {
       this.drawOverlays(ctx, active, selectedSlotId, hoverId);
     }
   }

@@ -4,6 +4,7 @@ const DB_NAME = "pixelfx-studio-db";
 const DB_VERSION = 1;
 const STORE_SKINS = "skins";
 const PREFS_KEY = "pixelfx-studio-prefs-v1";
+const FAVORITES_KEY = "pixelfx-studio-favorites-v1";
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -83,5 +84,23 @@ export function loadPrefs() {
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
+  }
+}
+
+export function loadFavorites() {
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveFavorites(ids) {
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify([...ids]));
+  } catch {
+    // Ignore quota errors
   }
 }

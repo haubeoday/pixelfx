@@ -25,7 +25,16 @@ import {
 import { EffectLibrary } from "./library.js";
 import { TimelineUI } from "./timeline.js";
 import { exportComboSheet } from "./exporter.js";
-import { saveSkinConfig, loadSkinConfig, clearSkinConfig, savePrefs, loadPrefs } from "./storage.js";
+import { ACTION_PRESETS } from "./actions.js";
+import {
+  saveSkinConfig,
+  loadSkinConfig,
+  clearSkinConfig,
+  savePrefs,
+  loadPrefs,
+  loadFavorites,
+  saveFavorites,
+} from "./storage.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -132,6 +141,71 @@ async function init() {
     { passive: false }
   );
 
+  // ---- Undo History Stack (Cmd+Z / Ctrl+Z) ----
+  const historyStack = [];
+  function updateUndoButton() {
+    const btn = $("btn-undo");
+    if (btn) btn.disabled = historyStack.length === 0;
+  }
+  function pushUndo() {
+    historyStack.push({
+      slots: engine.slots.map((s) => ({ ...s })),
+      events: engine.events.map((e) => ({ ...e })),
+      selectedType: timeline.selectedType,
+      selectedId: timeline.selectedId,
+    });
+    if (historyStack.length > 40) historyStack.shift();
+    updateUndoButton();
+  }
+  function undo() {
+    const snap = historyStack.pop();
+    updateUndoButton();
+    if (!snap) return;
+    exitStagePreview();
+    engine.slots = snap.slots.map((s) => ({ ...s }));
+    engine.events = snap.events.map((e) => ({ ...e }));
+    timeline.selectedType = snap.selectedType;
+    timeline.selectedId = snap.selectedId;
+    selectedSlotId = snap.selectedType === "slot" ? snap.selectedId : null;
+    engine.seek(engine.elapsed);
+    timeline.render();
+    syncPlaybackUI();
+    showToast("Đã hoàn tác thao tác trước.");
+  }
+  $("btn-undo").addEventListener("click", undo);
+
+  // ---- Stage Preview Mode (Single-click library card without editing Timeline) ----
+  const selPreviewAction = $("sel-preview-action");
+  for (const a of ACTION_PRESETS) {
+    const opt = document.createElement("option");
+    opt.value = a.id;
+    opt.textContent = a.label;
+    selPreviewAction.appendChild(opt);
+  }
+  selPreviewAction.addEventListener("change", () => {
+    engine.previewAction = selPreviewAction.value;
+    if (engine.preview) engine.startPreview(engine.preview.fxId);
+  });
+
+  function startStagePreview(fxId) {
+    const fx = effectsMap.get(fxId);
+    if (!fx) return;
+    engine.playing = false;
+    engine.startPreview(fxId);
+    $("stage-preview-label").textContent = `Đang xem thử: ${fx.name}`;
+    $("stage-preview-banner").classList.remove("hidden");
+    syncPlaybackUI();
+  }
+
+  function exitStagePreview() {
+    if (!engine.preview) return;
+    engine.stopPreview();
+    $("stage-preview-banner").classList.add("hidden");
+    library.setSelectedFx(null);
+  }
+
+  $("btn-exit-preview").addEventListener("click", exitStagePreview);
+
   // ---- Sync Timeline & Playback UI ----
   function syncPlaybackUI() {
     const total = engine.getTotalDuration();
@@ -150,23 +224,29 @@ async function init() {
     },
     engine,
     {
+      onBeforeMutate: () => pushUndo(),
       onSelectSlot: (slotId) => {
+        exitStagePreview();
         selectedSlotId = slotId;
         stageFocusActive = true;
       },
       onScrub: () => {
+        exitStagePreview();
         syncPlaybackUI();
       },
       onChanged: () => {
         syncPlaybackUI();
       },
       onDropEffect: (side, fxId, delay = 0) => {
+        exitStagePreview();
         assignEffectToSide(side, fxId, null, delay);
       },
     }
   );
 
   function assignEffectToSide(side, fxId, customPos = null, delay = 0) {
+    exitStagePreview();
+    pushUndo();
     const pos = customPos ?? {
       x: side === "hero" ? Math.round(Math.min(STAGE_W - 30, engine.heroPos.x + 68)) : Math.round(Math.max(30, engine.enemyPos.x - 68)),
       y: Math.round((side === "hero" ? engine.heroPos.y : engine.enemyPos.y) - 18),
@@ -184,6 +264,7 @@ async function init() {
     engine.playing = true;
     timeline.selectSlot(slot.id);
     syncPlaybackUI();
+    showToast(`Đã thêm "${effectsMap.get(fxId)?.name || fxId}" vào ${side === "hero" ? "Nhân vật (Trái)" : "Đối thủ (Phải)"}`);
   }
 
   const library = new EffectLibrary(
@@ -192,9 +273,18 @@ async function init() {
       categories: $("library-categories"),
       grid: $("library-grid"),
       count: $("library-count"),
+      quickBar: $("library-quick-bar"),
+      quickName: $("library-quick-name"),
+      quickBtnHero: $("btn-quick-assign-hero"),
+      quickBtnEnemy: $("btn-quick-assign-enemy"),
     },
     effectsList,
-    (side, fxId) => assignEffectToSide(side, fxId)
+    loadFavorites(),
+    {
+      onPreview: (fxId) => startStagePreview(fxId),
+      onAssign: (side, fxId) => assignEffectToSide(side, fxId),
+      onFavoritesChange: (favSet) => saveFavorites(favSet),
+    }
   );
 
   // ---- View Mode (Side-view vs Top-Down) & Facing Controls ----
@@ -370,6 +460,7 @@ async function init() {
 
   // ---- Playback & Quick Controls ----
   function togglePlay() {
+    exitStagePreview();
     if (!engine.playing && engine.elapsed >= engine.getTotalDuration()) {
       engine.reset();
     }
@@ -379,6 +470,7 @@ async function init() {
 
   $("btn-play").addEventListener("click", togglePlay);
   $("btn-restart").addEventListener("click", () => {
+    exitStagePreview();
     engine.reset();
     engine.playing = true;
     syncPlaybackUI();
@@ -407,6 +499,8 @@ async function init() {
   });
 
   $("btn-quick-shake").addEventListener("click", () => {
+    exitStagePreview();
+    pushUndo();
     const ev = createFxEvent("shake", timeline.snapTime(engine.elapsed));
     engine.events.push(ev);
     timeline.selectEvent(ev.id);
@@ -415,6 +509,8 @@ async function init() {
   });
 
   $("btn-quick-hitstop").addEventListener("click", () => {
+    exitStagePreview();
+    pushUndo();
     const ev = createFxEvent("hitstop", timeline.snapTime(engine.elapsed));
     engine.events.push(ev);
     timeline.selectEvent(ev.id);
@@ -431,11 +527,95 @@ async function init() {
     showToast("Đã căn lại vị trí Nhân vật và Kẻ địch.");
   });
 
-  // Keyboard shortcuts: Space, H, W/A/S/D
+  function deleteSelectedItem() {
+    if (timeline.selectedType === "slot" && timeline.selectedId) {
+      const target = engine.slots.find((s) => s.id === timeline.selectedId);
+      if (!target) return false;
+      pushUndo();
+      const name = effectsMap.get(target.fxId)?.name || target.fxId;
+      engine.slots = engine.slots.filter((s) => s.id !== timeline.selectedId);
+      timeline.selectedType = null;
+      timeline.selectedId = null;
+      selectedSlotId = null;
+      engine.seek(engine.elapsed);
+      timeline.render();
+      syncPlaybackUI();
+      showToast(`Đã xóa "${name}" (Cmd+Z để hoàn tác)`);
+      return true;
+    }
+    if (timeline.selectedType === "event" && timeline.selectedId) {
+      const target = engine.events.find((x) => x.id === timeline.selectedId);
+      if (!target) return false;
+      pushUndo();
+      engine.events = engine.events.filter((x) => x.id !== timeline.selectedId);
+      timeline.selectedType = null;
+      timeline.selectedId = null;
+      engine.seek(engine.elapsed);
+      timeline.render();
+      syncPlaybackUI();
+      showToast("Đã xóa Keyframe (Cmd+Z để hoàn tác)");
+      return true;
+    }
+    return false;
+  }
+
+  // Unified conflict-free keyboard shortcuts
   window.addEventListener("keydown", (e) => {
-    const tag = document.activeElement?.tagName;
-    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+    const active = document.activeElement;
+    const tag = active?.tagName;
+    const isTyping =
+      tag === "INPUT" ||
+      tag === "TEXTAREA" ||
+      tag === "SELECT" ||
+      active?.isContentEditable;
+    if (isTyping) return;
+
+    // Close modals or preview on Esc
+    if (e.code === "Escape") {
+      if (!$("skin-modal").classList.contains("hidden")) {
+        $("skin-modal").classList.add("hidden");
+        return;
+      }
+      if (!$("export-modal").classList.contains("hidden")) {
+        $("export-modal").classList.add("hidden");
+        return;
+      }
+      if (engine.preview) {
+        e.preventDefault();
+        exitStagePreview();
+      }
+      return;
+    }
+
     if (!$("skin-modal").classList.contains("hidden") || !$("export-modal").classList.contains("hidden")) return;
+
+    // Cmd+Z / Ctrl+Z Undo (check e.code as well as e.key for IME / layout safety)
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.code === "KeyZ" || e.key?.toLowerCase() === "z")) {
+      e.preventDefault();
+      e.stopPropagation();
+      undo();
+      return;
+    }
+
+    // Delete or Backspace (MacBook Delete key sends Backspace)
+    if (e.key === "Delete" || e.key === "Backspace") {
+      if (deleteSelectedItem()) {
+        e.preventDefault();
+      }
+      return;
+    }
+
+    // ArrowLeft / ArrowRight -> Switch library categories
+    if (e.code === "ArrowLeft") {
+      e.preventDefault();
+      library.stepCategory(-1);
+      return;
+    }
+    if (e.code === "ArrowRight") {
+      e.preventDefault();
+      library.stepCategory(1);
+      return;
+    }
 
     if (e.code === "Space") {
       e.preventDefault();
@@ -455,7 +635,7 @@ async function init() {
     } else if (e.code === "KeyD") {
       setActiveCharacterFacing("right");
     }
-  });
+  }, true);
 
   // ---- Upgraded 3-Mode Skin Editor Modal ----
   let editingSide = null;
@@ -928,6 +1108,7 @@ async function init() {
             skewY: Number(s.skewY) || 0,
             trimStart: Math.max(0, Number(s.trimStart) || 0),
             trimEnd: s.trimEnd === undefined ? null : s.trimEnd,
+            action: s.action || "auto",
           })
         );
 
@@ -954,7 +1135,9 @@ async function init() {
     lastTs = now;
     engine.idleClock += dt;
 
-    if (engine.playing) {
+    if (engine.preview) {
+      engine.stepPreview(dt * engine.speed);
+    } else if (engine.playing) {
       const scaledDt = dt * engine.speed;
       engine.step(scaledDt);
       const total = engine.getTotalDuration();

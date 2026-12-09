@@ -17,6 +17,7 @@
       </div>
       <div class="topbar-actions">
         <input type="file" id="recipe-file-input" accept=".json,application/json" hidden />
+        <button type="button" id="btn-undo" class="btn btn-secondary" title="Hoàn tác thao tác vừa rồi (Cmd+Z / Ctrl+Z)" disabled>Hoàn tác (⌘Z)</button>
         <button type="button" id="btn-load-recipe" class="btn btn-secondary">Mở Công Thức</button>
         <button type="button" id="btn-save-recipe" class="btn btn-secondary">Lưu Công Thức (.json)</button>
         <button type="button" id="btn-open-export" class="btn btn-primary">Xuất Combo (PNG + JSON)</button>
@@ -70,11 +71,17 @@
           </div>
 
           <div class="stage-viewport" id="stage-viewport">
+            <div class="stage-preview-banner hidden" id="stage-preview-banner">
+              <span class="preview-dot"></span>
+              <span id="stage-preview-label">Đang xem thử</span>
+              <select id="sel-preview-action" class="mini-select" title="Chọn động tác mẫu cho nhân vật khi xem thử"></select>
+              <button type="button" id="btn-exit-preview" class="btn btn-sm btn-secondary">Thoát xem thử (Esc)</button>
+            </div>
             <div class="stage-canvas-wrap" id="stage-canvas-wrap">
               <canvas id="stage-canvas" width="640" height="360"></canvas>
             </div>
             <div class="stage-hint" id="stage-hint">
-              Kéo nhân vật / điểm tâm (+) · Cuộn chuột để Zoom · Bấm ra ngoài để ẩn điểm tâm · Phím W/A/S/D xoay hướng
+              Kéo nhân vật / điểm tâm (+) · Cuộn chuột để Zoom · Phím ←/→ đổi mục · Del xóa · Cmd+Z hoàn tác
             </div>
           </div>
 
@@ -141,9 +148,16 @@
             <span class="library-count" id="library-count">Đang tải...</span>
           </div>
           <input type="search" id="library-search" class="search-input" placeholder="Tìm nhanh (lửa, chém, nổ, phép...)" />
-          <div class="category-pills" id="library-categories"></div>
+          <div class="category-pills" id="library-categories" title="Dùng phím mũi tên Trái / Phải để chuyển nhanh danh mục"></div>
         </div>
         <div class="library-grid" id="library-grid"></div>
+        <div class="library-quick-bar" id="library-quick-bar">
+          <div class="quick-bar-name" id="library-quick-name">Bấm vào 1 hiệu ứng để xem thử trước</div>
+          <div class="quick-bar-btns">
+            <button type="button" id="btn-quick-assign-hero" class="btn btn-sm quick-hero" disabled>&lt; Trái (Nhân vật)</button>
+            <button type="button" id="btn-quick-assign-enemy" class="btn btn-sm quick-enemy" disabled>Phải (Đối thủ) &gt;</button>
+          </div>
+        </div>
       </aside>
     </div>
   </div>
