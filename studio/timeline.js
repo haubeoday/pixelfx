@@ -3,8 +3,11 @@
 import { PALETTE_PRESETS, createSlot, createFxEvent } from "./renderer.js";
 import { ACTION_PRESETS } from "./actions.js";
 
-const PX_PER_SEC = 120;
+const BASE_PX_PER_SEC = 120;
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 4.0;
 const SNAP_STEP = 0.05;
+const MIN_RAW = 0.05;
 
 export class TimelineUI {
   constructor(elements, engine, callbacks) {
@@ -15,17 +18,29 @@ export class TimelineUI {
     this.elInspector = elements.inspector;
     this.elSnap = elements.snapCheckbox;
 
+    this.elZoomSlider = elements.zoomSlider || null;
+    this.elZoomVal = elements.zoomVal || null;
+    this.elBtnZoomIn = elements.btnZoomIn || null;
+    this.elBtnZoomOut = elements.btnZoomOut || null;
+    this.elBtnZoomFit = elements.btnZoomFit || null;
+    this.elBtnTrimLeft = elements.btnTrimLeft || null;
+    this.elBtnSplit = elements.btnSplit || null;
+    this.elBtnTrimRight = elements.btnTrimRight || null;
+    this.elBtnInspector = elements.btnToggleInspector || null;
+
     this.engine = engine;
-    this.cb = callbacks; // { onSelectSlot, onSelectEvent, onChanged, onDropEffect }
+    this.cb = callbacks; // { onSelectSlot, onSelectEvent, onChanged, onDropEffect, onScrub, onBeforeMutate, onOpenInspector, onToast }
 
     this.selectedType = null; // "slot" | "event" | null
     this.selectedId = null;
     this.snapEnabled = true;
+    this.zoom = 1;
 
     this.dragState = null;
     this.bindGlobalDrag();
     this.bindRulerScrub();
     this.bindDropZone();
+    this.bindZoomAndToolbar();
 
     if (this.elSnap) {
       this.elSnap.checked = this.snapEnabled;
@@ -34,6 +49,225 @@ export class TimelineUI {
         this.cb.onChanged?.();
       });
     }
+    this.syncZoomUI();
+    this.syncToolbarState();
+  }
+
+  getPxPerSec() {
+    return BASE_PX_PER_SEC * this.zoom;
+  }
+
+  syncZoomUI() {
+    const pct = Math.round(this.zoom * 100);
+    if (this.elZoomSlider) this.elZoomSlider.value = String(pct);
+    if (this.elZoomVal) this.elZoomVal.textContent = `${pct}%`;
+  }
+
+  syncToolbarState() {
+    const hasSlot =
+      this.selectedType === "slot" &&
+      !!this.engine.slots.find((s) => s.id === this.selectedId && s.fxId);
+    if (this.elBtnTrimLeft) this.elBtnTrimLeft.disabled = !hasSlot;
+    if (this.elBtnSplit) this.elBtnSplit.disabled = !hasSlot;
+    if (this.elBtnTrimRight) this.elBtnTrimRight.disabled = !hasSlot;
+    if (this.elBtnInspector) {
+      const hasAny =
+        hasSlot ||
+        (this.selectedType === "event" &&
+          !!this.engine.events.find((e) => e.id === this.selectedId));
+      this.elBtnInspector.classList.toggle("has-selection", hasAny);
+    }
+  }
+
+  setZoom(nextZoom, anchorClientX = null) {
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Number(nextZoom) || 1));
+    if (Math.abs(clamped - this.zoom) < 0.001) return;
+
+    const oldPx = this.getPxPerSec();
+    let anchorSec = this.engine.elapsed;
+    let offsetInScroll = 0;
+
+    if (this.elScroll) {
+      const rect = this.elScroll.getBoundingClientRect();
+      if (anchorClientX !== null) {
+        offsetInScroll = Math.max(0, anchorClientX - rect.left - 185);
+        anchorSec = Math.max(0, (this.elScroll.scrollLeft + offsetInScroll) / oldPx);
+      } else {
+        offsetInScroll = Math.max(0, Math.min(this.elScroll.clientWidth - 185, this.engine.elapsed * oldPx - this.elScroll.scrollLeft));
+      }
+    }
+
+    this.zoom = clamped;
+    this.syncZoomUI();
+    this.render();
+
+    if (this.elScroll) {
+      const newPx = this.getPxPerSec();
+      this.elScroll.scrollLeft = Math.max(0, anchorSec * newPx - offsetInScroll);
+    }
+  }
+
+  fitToView() {
+    const scrollW = this.elScroll?.clientWidth || 720;
+    const availW = Math.max(240, scrollW - 185 - 24);
+    const totalSec = Math.max(1.0, this.engine.getTotalDuration() + 0.3);
+    const targetZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, availW / (totalSec * BASE_PX_PER_SEC)));
+    this.zoom = Number(targetZoom.toFixed(2));
+    this.syncZoomUI();
+    this.render();
+    if (this.elScroll) this.elScroll.scrollLeft = 0;
+  }
+
+  bindZoomAndToolbar() {
+    if (this.elZoomSlider) {
+      this.elZoomSlider.addEventListener("input", (e) => {
+        this.setZoom((Number(e.target.value) || 100) / 100);
+      });
+    }
+    if (this.elBtnZoomOut) {
+      this.elBtnZoomOut.addEventListener("click", () => this.setZoom(this.zoom / 1.25));
+    }
+    if (this.elBtnZoomIn) {
+      this.elBtnZoomIn.addEventListener("click", () => this.setZoom(this.zoom * 1.25));
+    }
+    if (this.elBtnZoomFit) {
+      this.elBtnZoomFit.addEventListener("click", () => this.fitToView());
+    }
+    if (this.elScroll) {
+      this.elScroll.addEventListener(
+        "wheel",
+        (e) => {
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            const factor = Math.max(0.75, Math.min(1.33, Math.exp(-e.deltaY * 0.004)));
+            this.setZoom(this.zoom * factor, e.clientX);
+          }
+        },
+        { passive: false }
+      );
+    }
+    if (this.elBtnTrimLeft) {
+      this.elBtnTrimLeft.addEventListener("click", () => this.trimSelectedLeft());
+    }
+    if (this.elBtnSplit) {
+      this.elBtnSplit.addEventListener("click", () => this.splitSelectedAtPlayhead());
+    }
+    if (this.elBtnTrimRight) {
+      this.elBtnTrimRight.addEventListener("click", () => this.trimSelectedRight());
+    }
+  }
+
+  getSelectedSlot() {
+    if (this.selectedType !== "slot" || !this.selectedId) return null;
+    return this.engine.slots.find((s) => s.id === this.selectedId && s.fxId) || null;
+  }
+
+  trimSelectedLeft() {
+    const slot = this.getSelectedSlot();
+    if (!slot) {
+      this.cb.onToast?.("Hãy chọn 1 thanh hiệu ứng trên Timeline để cắt trái.");
+      return false;
+    }
+    const { trimStart, trimEnd, playDur, speed } = this.engine.getSlotTrimBounds(slot);
+    const clipStart = slot.delay;
+    const clipEnd = clipStart + playDur;
+    const t = this.engine.elapsed;
+    const minPlay = MIN_RAW / speed;
+    if (!(t > clipStart + 0.005 && t < clipEnd - minPlay + 0.001)) {
+      this.cb.onToast?.("Hãy đặt Kim thời gian (vạch đỏ) nằm bên trong đoạn hiệu ứng muốn cắt trái.");
+      return false;
+    }
+    this.cb.onBeforeMutate?.();
+    const cutRaw = Math.max(trimStart + 0.01, Math.min(trimEnd - MIN_RAW, trimStart + (t - clipStart) * speed));
+    slot.trimStart = Number(cutRaw.toFixed(2));
+    slot.delay = Number(t.toFixed(2));
+    this.engine.seek(this.engine.elapsed);
+    this.render();
+    this.cb.onChanged?.();
+    this.cb.onToast?.("Đã cắt bỏ phần đầu bên trái kim thời gian (Cmd+Z để hoàn tác).");
+    return true;
+  }
+
+  trimSelectedRight() {
+    const slot = this.getSelectedSlot();
+    if (!slot) {
+      this.cb.onToast?.("Hãy chọn 1 thanh hiệu ứng trên Timeline để cắt phải.");
+      return false;
+    }
+    const { trimStart, trimEnd, playDur, speed } = this.engine.getSlotTrimBounds(slot);
+    const clipStart = slot.delay;
+    const clipEnd = clipStart + playDur;
+    const t = this.engine.elapsed;
+    const minPlay = MIN_RAW / speed;
+    if (!(t > clipStart + minPlay - 0.001 && t < clipEnd - 0.005)) {
+      this.cb.onToast?.("Hãy đặt Kim thời gian (vạch đỏ) nằm bên trong đoạn hiệu ứng muốn cắt phải.");
+      return false;
+    }
+    this.cb.onBeforeMutate?.();
+    const cutRaw = Math.max(trimStart + MIN_RAW, Math.min(trimEnd - 0.01, trimStart + (t - clipStart) * speed));
+    slot.trimEnd = Number(cutRaw.toFixed(2));
+    this.engine.seek(this.engine.elapsed);
+    this.render();
+    this.cb.onChanged?.();
+    this.cb.onToast?.("Đã cắt bỏ phần đuôi bên phải kim thời gian (Cmd+Z để hoàn tác).");
+    return true;
+  }
+
+  splitSelectedAtPlayhead() {
+    const slot = this.getSelectedSlot();
+    if (!slot) {
+      this.cb.onToast?.("Hãy chọn 1 thanh hiệu ứng trên Timeline để cắt đôi.");
+      return false;
+    }
+    const { trimStart, trimEnd, playDur, speed } = this.engine.getSlotTrimBounds(slot);
+    const clipStart = slot.delay;
+    const clipEnd = clipStart + playDur;
+    const t = this.engine.elapsed;
+    const minPlay = MIN_RAW / speed;
+    if (!(t >= clipStart + minPlay - 0.001 && t <= clipEnd - minPlay + 0.001)) {
+      this.cb.onToast?.("Hãy đặt Kim thời gian (vạch đỏ) cắt ngang phần giữa thanh hiệu ứng để chẻ đôi.");
+      return false;
+    }
+    this.cb.onBeforeMutate?.();
+    const cutRaw = Number(
+      Math.max(trimStart + MIN_RAW, Math.min(trimEnd - MIN_RAW, trimStart + (t - clipStart) * speed)).toFixed(2)
+    );
+    const idx = this.engine.slots.findIndex((s) => s.id === slot.id);
+    slot.trimEnd = cutRaw;
+    const rightSlot = createSlot(slot.side, slot.fxId, {
+      ...slot,
+      id: undefined,
+      delay: Number(t.toFixed(2)),
+      trimStart: cutRaw,
+      trimEnd,
+    });
+    this.engine.slots.splice(idx + 1, 0, rightSlot);
+    this.selectedType = "slot";
+    this.selectedId = rightSlot.id;
+    this.engine.seek(this.engine.elapsed);
+    this.cb.onSelectSlot?.(rightSlot.id);
+    this.render();
+    this.cb.onChanged?.();
+    this.cb.onToast?.("Đã chẻ đôi hiệu ứng tại kim thời gian (Cmd+Z để hoàn tác).");
+    return true;
+  }
+
+  getRulerSteps(pxPerSec) {
+    const candidates = [0.1, 0.2, 0.5, 1, 2, 5, 10];
+    let labelStep = 10;
+    for (const c of candidates) {
+      if (c * pxPerSec >= 56) {
+        labelStep = c;
+        break;
+      }
+    }
+    let minorStep = labelStep;
+    if ((labelStep / 5) * pxPerSec >= 12 && (labelStep === 0.5 || labelStep === 1 || labelStep === 5 || labelStep === 10)) {
+      minorStep = labelStep / 5;
+    } else if ((labelStep / 2) * pxPerSec >= 12) {
+      minorStep = labelStep / 2;
+    }
+    return { labelStep, minorStep };
   }
 
   snapTime(t) {
@@ -62,7 +296,8 @@ export class TimelineUI {
     const scrubFromEvent = (e) => {
       const rect = this.elRuler.getBoundingClientRect();
       const x = Math.max(0, e.clientX - rect.left);
-      const t = Math.max(0, Math.min(this.getTimelineDuration(), x / PX_PER_SEC));
+      const pxPerSec = this.getPxPerSec();
+      const t = Math.max(0, Math.min(this.getTimelineDuration(), x / pxPerSec));
       this.engine.playing = false;
       this.engine.seek(t);
       this.updatePlayhead();
@@ -90,7 +325,7 @@ export class TimelineUI {
       const fxId = e.dataTransfer.getData("text/pixelfx-id") || e.dataTransfer.getData("text/plain");
       if (!fxId) return;
       const laneRect = this.elRuler.getBoundingClientRect();
-      const rawT = (e.clientX - laneRect.left) / PX_PER_SEC;
+      const rawT = (e.clientX - laneRect.left) / this.getPxPerSec();
       const delay = rawT >= 0 ? this.snapTime(rawT) : 0;
       this.cb.onDropEffect?.("hero", fxId, delay);
     });
@@ -99,10 +334,11 @@ export class TimelineUI {
   bindGlobalDrag() {
     window.addEventListener("pointermove", (e) => {
       if (!this.dragState) return;
+      const pxPerSec = this.getPxPerSec();
       if (this.dragState.kind === "scrub") {
         const rect = this.elRuler.getBoundingClientRect();
         const x = Math.max(0, e.clientX - rect.left);
-        const t = Math.max(0, Math.min(this.getTimelineDuration(), x / PX_PER_SEC));
+        const t = Math.max(0, Math.min(this.getTimelineDuration(), x / pxPerSec));
         this.engine.playing = false;
         this.engine.seek(t);
         this.updatePlayhead();
@@ -111,17 +347,22 @@ export class TimelineUI {
       }
 
       const dx = e.clientX - this.dragState.startX;
-      const dt = dx / PX_PER_SEC;
+      if (!this.dragState.moved) {
+        if (Math.abs(dx) < 3) return;
+        this.dragState.moved = true;
+        this.cb.onBeforeMutate?.();
+      }
+      const dt = dx / pxPerSec;
       const nextT = this.snapTime(this.dragState.origTime + dt);
 
       if (this.dragState.kind === "clip") {
         const slot = this.engine.slots.find((s) => s.id === this.dragState.id);
         if (!slot) return;
         slot.delay = nextT;
-        this.dragState.el.style.left = `${slot.delay * PX_PER_SEC}px`;
+        this.dragState.el.style.left = `${slot.delay * pxPerSec}px`;
         if (this.dragState.ghostEl) {
           const { speed } = this.engine.getSlotTrimBounds(slot);
-          this.dragState.ghostEl.style.left = `${Math.max(0, (slot.delay - (slot.trimStart || 0) / speed) * PX_PER_SEC)}px`;
+          this.dragState.ghostEl.style.left = `${Math.max(0, (slot.delay - (slot.trimStart || 0) / speed) * pxPerSec)}px`;
         }
         const delayInp = this.elInspector.querySelector('[data-insp="delay"]');
         if (delayInp) delayInp.value = slot.delay.toFixed(2);
@@ -138,11 +379,11 @@ export class TimelineUI {
         const newTrimStart = Math.max(0, Math.min(origTrimEnd - 0.05, origTrimStart + deltaRaw));
         slot.trimStart = Number(newTrimStart.toFixed(2));
         slot.delay = Math.max(0, Number((origDelay + (slot.trimStart - origTrimStart) / speed).toFixed(2)));
-        const newWidth = Math.max(18, ((origTrimEnd - slot.trimStart) / speed) * PX_PER_SEC);
-        this.dragState.el.style.left = `${slot.delay * PX_PER_SEC}px`;
+        const newWidth = Math.max(18, ((origTrimEnd - slot.trimStart) / speed) * pxPerSec);
+        this.dragState.el.style.left = `${slot.delay * pxPerSec}px`;
         this.dragState.el.style.width = `${newWidth}px`;
         if (this.dragState.ghostEl) {
-          this.dragState.ghostEl.style.left = `${Math.max(0, (slot.delay - slot.trimStart / speed) * PX_PER_SEC)}px`;
+          this.dragState.ghostEl.style.left = `${Math.max(0, (slot.delay - slot.trimStart / speed) * pxPerSec)}px`;
         }
         const delayInp = this.elInspector.querySelector('[data-insp="delay"]');
         const tsInp = this.elInspector.querySelector('[data-insp="trimStart"]');
@@ -158,7 +399,7 @@ export class TimelineUI {
         const desiredPlayDur = Math.max(0.05 / speed, this.snapTime(origPlayDur + dt));
         const newTrimEnd = Math.max(origTrimStart + 0.05, Math.min(rawDur, origTrimStart + desiredPlayDur * speed));
         slot.trimEnd = Number(newTrimEnd.toFixed(2));
-        const newWidth = Math.max(18, ((slot.trimEnd - origTrimStart) / speed) * PX_PER_SEC);
+        const newWidth = Math.max(18, ((slot.trimEnd - origTrimStart) / speed) * pxPerSec);
         this.dragState.el.style.width = `${newWidth}px`;
         const teInp = this.elInspector.querySelector('[data-insp="trimEnd"]');
         if (teInp) teInp.value = slot.trimEnd.toFixed(2);
@@ -168,7 +409,7 @@ export class TimelineUI {
         const ev = this.engine.events.find((x) => x.id === this.dragState.id);
         if (!ev) return;
         ev.time = nextT;
-        this.dragState.el.style.left = `${ev.time * PX_PER_SEC}px`;
+        this.dragState.el.style.left = `${ev.time * pxPerSec}px`;
         const timeInp = this.elInspector.querySelector('[data-insp="ev-time"]');
         if (timeInp) timeInp.value = ev.time.toFixed(2);
         this.engine.seek(this.engine.elapsed);
@@ -178,9 +419,10 @@ export class TimelineUI {
 
     const stop = () => {
       if (!this.dragState) return;
+      const wasMoved = !!this.dragState.moved;
       const kind = this.dragState.kind;
       this.dragState = null;
-      if (kind === "clip" || kind === "trim-left" || kind === "trim-right" || kind === "event") {
+      if (wasMoved && (kind === "clip" || kind === "trim-left" || kind === "trim-right" || kind === "event")) {
         this.render();
         this.cb.onChanged?.();
       }
@@ -190,7 +432,7 @@ export class TimelineUI {
   }
 
   updatePlayhead() {
-    const x = Math.max(0, this.engine.elapsed * PX_PER_SEC);
+    const x = Math.max(0, this.engine.elapsed * this.getPxPerSec());
     this.elPlayhead.style.transform = `translateX(${x}px)`;
   }
 
@@ -206,20 +448,28 @@ export class TimelineUI {
 
   render() {
     const totalSec = this.getTimelineDuration();
-    const laneWidth = Math.max(520, Math.ceil(totalSec * PX_PER_SEC));
+    const pxPerSec = this.getPxPerSec();
+    const minScrollLane = Math.max(480, (this.elScroll?.clientWidth || 600) - 185);
+    const laneWidth = Math.max(minScrollLane, Math.ceil(totalSec * pxPerSec));
 
-    // 1. Ruler ticks every 0.2s
+    // 1. Dynamic Ruler ticks scaled by current Timeline Zoom
     this.elRuler.style.width = `${laneWidth}px`;
     this.elRuler.innerHTML = "";
-    const step = 0.2;
-    for (let t = 0; t <= totalSec + 1e-6; t += step) {
-      const px = Math.round(t * PX_PER_SEC);
+    const { labelStep, minorStep } = this.getRulerSteps(pxPerSec);
+    const stepsCount = Math.ceil(totalSec / minorStep);
+    for (let i = 0; i <= stepsCount; i++) {
+      const t = Number((i * minorStep).toFixed(4));
+      if (t > totalSec + 1e-6) break;
+      const px = Math.round(t * pxPerSec);
+      const isMajor = Math.abs(t / labelStep - Math.round(t / labelStep)) < 1e-3;
       const tick = document.createElement("div");
-      tick.className = "ruler-tick" + (Math.abs(Math.round(t) - t) < 0.01 ? " major" : "");
+      tick.className = "ruler-tick " + (isMajor ? "major" : "minor");
       tick.style.left = `${px}px`;
-      const lbl = document.createElement("span");
-      lbl.textContent = `${t.toFixed(1)}s`;
-      tick.appendChild(lbl);
+      if (isMajor) {
+        const lbl = document.createElement("span");
+        lbl.textContent = labelStep < 1 ? `${t.toFixed(1)}s` : `${Math.round(t)}s`;
+        tick.appendChild(lbl);
+      }
       this.elRuler.appendChild(tick);
     }
 
@@ -250,6 +500,7 @@ export class TimelineUI {
 
     this.updatePlayhead();
     this.renderInspector();
+    this.syncToolbarState();
   }
 
   buildEventsTrack(laneWidth) {
@@ -289,11 +540,12 @@ export class TimelineUI {
     lane.className = "tl-lane";
     lane.style.width = `${laneWidth}px`;
 
+    const pxPerSec = this.getPxPerSec();
     for (const ev of this.engine.events) {
       const diamond = document.createElement("div");
       diamond.className = `tl-diamond ${ev.type}` + (this.selectedType === "event" && this.selectedId === ev.id ? " selected" : "");
-      diamond.style.left = `${ev.time * PX_PER_SEC}px`;
-      diamond.title = `${ev.type === "shake" ? "Rung màn hình" : "Khựng hình"} tại ${ev.time.toFixed(2)}s (kéo trái/phải để dời mốc)`;
+      diamond.style.left = `${ev.time * pxPerSec}px`;
+      diamond.title = `${ev.type === "shake" ? "Rung màn hình" : "Khựng hình"} tại ${ev.time.toFixed(2)}s (kéo trái/phải để dời mốc · nhấp đúp mở thông số)`;
 
       const shape = document.createElement("span");
       shape.className = "diamond-glyph";
@@ -305,19 +557,28 @@ export class TimelineUI {
       diamond.addEventListener("pointerdown", (e) => {
         e.stopPropagation();
         e.preventDefault();
-        this.cb.onBeforeMutate?.();
         this.selectedType = "event";
         this.selectedId = ev.id;
         this.dragState = {
           kind: "event",
+          moved: false,
           id: ev.id,
           startX: e.clientX,
           origTime: ev.time,
           el: diamond,
         };
         this.renderInspector();
+        this.syncToolbarState();
         for (const el of this.elTracks.querySelectorAll(".tl-diamond, .tl-clip")) el.classList.remove("selected");
         diamond.classList.add("selected");
+      });
+      diamond.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        this.selectedType = "event";
+        this.selectedId = ev.id;
+        this.renderInspector();
+        this.syncToolbarState();
+        this.cb.onOpenInspector?.();
       });
 
       lane.appendChild(diamond);
@@ -358,6 +619,14 @@ export class TimelineUI {
       this.cb.onSelectSlot?.(slot.id);
       this.render();
     });
+    head.addEventListener("dblclick", (e) => {
+      if (e.target.closest("button")) return;
+      this.selectedType = "slot";
+      this.selectedId = slot.id;
+      this.cb.onSelectSlot?.(slot.id);
+      this.render();
+      this.cb.onOpenInspector?.();
+    });
 
     head.querySelector(".btn-toggle").addEventListener("click", () => {
       this.cb.onBeforeMutate?.();
@@ -397,6 +666,7 @@ export class TimelineUI {
       this.cb.onChanged?.();
     });
 
+    const pxPerSec = this.getPxPerSec();
     const lane = document.createElement("div");
     lane.className = "tl-lane";
     lane.style.width = `${laneWidth}px`;
@@ -405,16 +675,16 @@ export class TimelineUI {
     if (isTrimmed) {
       ghost = document.createElement("div");
       ghost.className = `tl-clip-ghost ${slot.side}`;
-      ghost.style.left = `${Math.max(0, (slot.delay - trimStart / speed) * PX_PER_SEC)}px`;
-      ghost.style.width = `${Math.max(22, fullPlayDur * PX_PER_SEC)}px`;
+      ghost.style.left = `${Math.max(0, (slot.delay - trimStart / speed) * pxPerSec)}px`;
+      ghost.style.width = `${Math.max(22, fullPlayDur * pxPerSec)}px`;
       lane.appendChild(ghost);
     }
 
     const clip = document.createElement("div");
     clip.className = `tl-clip timeline-clip ${slot.side}` + (isSelected ? " selected" : "");
-    clip.style.left = `${slot.delay * PX_PER_SEC}px`;
-    clip.style.width = `${Math.max(18, playDur * PX_PER_SEC)}px`;
-    clip.title = `${fx ? fx.name : slot.fxId} · Bắt đầu: ${slot.delay.toFixed(2)}s · Cắt: ${trimStart.toFixed(2)}s–${trimEnd.toFixed(2)}s`;
+    clip.style.left = `${slot.delay * pxPerSec}px`;
+    clip.style.width = `${Math.max(18, playDur * pxPerSec)}px`;
+    clip.title = `${fx ? fx.name : slot.fxId} · Bắt đầu: ${slot.delay.toFixed(2)}s · Cắt: ${trimStart.toFixed(2)}s–${trimEnd.toFixed(2)}s (nhấp đúp mở thông số)`;
 
     const handleL = document.createElement("div");
     handleL.className = "trim-handle left";
@@ -435,6 +705,7 @@ export class TimelineUI {
       this.selectedId = slot.id;
       this.cb.onSelectSlot?.(slot.id);
       this.renderInspector();
+      this.syncToolbarState();
       for (const el of this.elTracks.querySelectorAll(".tl-diamond, .tl-clip, .tl-head")) el.classList.remove("selected");
       clip.classList.add("selected");
       head.classList.add("selected");
@@ -443,10 +714,10 @@ export class TimelineUI {
     handleL.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       e.preventDefault();
-      this.cb.onBeforeMutate?.();
       selectVisual();
       this.dragState = {
         kind: "trim-left",
+        moved: false,
         id: slot.id,
         startX: e.clientX,
         origDelay: slot.delay,
@@ -462,10 +733,10 @@ export class TimelineUI {
     handleR.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       e.preventDefault();
-      this.cb.onBeforeMutate?.();
       selectVisual();
       this.dragState = {
         kind: "trim-right",
+        moved: false,
         id: slot.id,
         startX: e.clientX,
         origDelay: slot.delay,
@@ -481,16 +752,21 @@ export class TimelineUI {
     clip.addEventListener("pointerdown", (e) => {
       e.stopPropagation();
       e.preventDefault();
-      this.cb.onBeforeMutate?.();
       selectVisual();
       this.dragState = {
         kind: "clip",
+        moved: false,
         id: slot.id,
         startX: e.clientX,
         origTime: slot.delay,
         el: clip,
         ghostEl: ghost,
       };
+    });
+    clip.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      selectVisual();
+      this.cb.onOpenInspector?.();
     });
 
     lane.appendChild(clip);

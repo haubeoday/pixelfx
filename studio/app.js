@@ -213,6 +213,18 @@ async function init() {
     $("btn-play").textContent = engine.playing ? "Tạm dừng (Space)" : "Chạy Combo (Space)";
   }
 
+  // ---- Slide-over Inspector Drawer ----
+  let inspectorOpen = false;
+  function setInspectorOpen(open) {
+    inspectorOpen = !!open;
+    $("inspector-drawer").classList.toggle("open", inspectorOpen);
+    $("inspector-drawer").setAttribute("aria-hidden", inspectorOpen ? "false" : "true");
+    $("btn-toggle-inspector").classList.toggle("active", inspectorOpen);
+  }
+  $("btn-toggle-inspector").addEventListener("click", () => setInspectorOpen(!inspectorOpen));
+  $("btn-close-inspector").addEventListener("click", () => setInspectorOpen(false));
+  setInspectorOpen(false);
+
   const timeline = new TimelineUI(
     {
       scroll: $("timeline-scroll"),
@@ -221,6 +233,15 @@ async function init() {
       playhead: $("timeline-playhead"),
       inspector: $("inspector-panel"),
       snapCheckbox: $("chk-snap"),
+      zoomSlider: $("tl-zoom-slider"),
+      zoomVal: $("tl-zoom-val"),
+      btnZoomIn: $("btn-tl-zoom-in"),
+      btnZoomOut: $("btn-tl-zoom-out"),
+      btnZoomFit: $("btn-tl-zoom-fit"),
+      btnTrimLeft: $("btn-tl-trim-left"),
+      btnSplit: $("btn-tl-split"),
+      btnTrimRight: $("btn-tl-trim-right"),
+      btnToggleInspector: $("btn-toggle-inspector"),
     },
     engine,
     {
@@ -241,6 +262,8 @@ async function init() {
         exitStagePreview();
         assignEffectToSide(side, fxId, null, delay);
       },
+      onOpenInspector: () => setInspectorOpen(true),
+      onToast: (msg) => showToast(msg),
     }
   );
 
@@ -563,14 +586,15 @@ async function init() {
   window.addEventListener("keydown", (e) => {
     const active = document.activeElement;
     const tag = active?.tagName;
+    const inputType = tag === "INPUT" ? (active.type || "text").toLowerCase() : "";
     const isTyping =
-      tag === "INPUT" ||
+      (tag === "INPUT" && !["checkbox", "radio", "range", "button", "submit", "reset", "file", "color"].includes(inputType)) ||
       tag === "TEXTAREA" ||
       tag === "SELECT" ||
       active?.isContentEditable;
     if (isTyping) return;
 
-    // Close modals or preview on Esc
+    // Close modals, preview or inspector drawer on Esc
     if (e.code === "Escape") {
       if (!$("skin-modal").classList.contains("hidden")) {
         $("skin-modal").classList.add("hidden");
@@ -583,6 +607,11 @@ async function init() {
       if (engine.preview) {
         e.preventDefault();
         exitStagePreview();
+        return;
+      }
+      if (inspectorOpen) {
+        e.preventDefault();
+        setInspectorOpen(false);
       }
       return;
     }
@@ -597,6 +626,26 @@ async function init() {
       return;
     }
 
+    // Ignore unmodified single-key shortcuts if any modifier is held
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+    // Quick Cut shortcuts at Playhead: Trim Left ([ / Q), Split (C), Trim Right (] / E)
+    if (e.code === "BracketLeft" || e.code === "KeyQ") {
+      e.preventDefault();
+      timeline.trimSelectedLeft();
+      return;
+    }
+    if (e.code === "BracketRight" || e.code === "KeyE") {
+      e.preventDefault();
+      timeline.trimSelectedRight();
+      return;
+    }
+    if (e.code === "KeyC") {
+      e.preventDefault();
+      timeline.splitSelectedAtPlayhead();
+      return;
+    }
+
     // Delete or Backspace (MacBook Delete key sends Backspace)
     if (e.key === "Delete" || e.key === "Backspace") {
       if (deleteSelectedItem()) {
@@ -605,13 +654,15 @@ async function init() {
       return;
     }
 
-    // ArrowLeft / ArrowRight -> Switch library categories
+    // ArrowLeft / ArrowRight -> Switch library categories (unless on a range slider)
     if (e.code === "ArrowLeft") {
+      if (tag === "INPUT" && inputType === "range") return;
       e.preventDefault();
       library.stepCategory(-1);
       return;
     }
     if (e.code === "ArrowRight") {
+      if (tag === "INPUT" && inputType === "range") return;
       e.preventDefault();
       library.stepCategory(1);
       return;
@@ -956,12 +1007,17 @@ async function init() {
   });
 
   // ---- Export Modal ----
+  function getSelectedExportLayout() {
+    return document.querySelector('input[name="export-layout"]:checked')?.value || "grid";
+  }
+
   function refreshExportSummary() {
     const fps = Math.max(6, Math.min(60, Number($("export-fps").value) || 24));
     const dur = engine.getTotalDuration();
     const count = Math.max(1, Math.ceil(dur * fps));
     const activeCount = engine.getActiveSlots().length;
-    $("export-summary").textContent = `Tổng thời lượng: ${dur.toFixed(2)}s · Dự kiến: ${count} khung hình ở ${fps} FPS · Đang bật ${activeCount} hiệu ứng (tự động cắt gọn không mất mép).`;
+    const layoutText = getSelectedExportLayout() === "strip" ? "1 hàng ngang" : "Dạng lưới tự động";
+    $("export-summary").textContent = `Tổng thời lượng: ${dur.toFixed(2)}s · Dự kiến: ${count} khung hình ở ${fps} FPS · Đang bật ${activeCount} hiệu ứng · Kiểu: ${layoutText} (tự động cắt gọn không mất mép).`;
   }
 
   $("btn-open-export").addEventListener("click", () => {
@@ -971,6 +1027,9 @@ async function init() {
     $("export-modal").classList.remove("hidden");
   });
   $("export-fps").addEventListener("input", refreshExportSummary);
+  for (const r of document.querySelectorAll('input[name="export-layout"]')) {
+    r.addEventListener("change", refreshExportSummary);
+  }
   $("btn-close-export").addEventListener("click", () => $("export-modal").classList.add("hidden"));
   $("btn-cancel-export").addEventListener("click", () => $("export-modal").classList.add("hidden"));
 
@@ -989,6 +1048,7 @@ async function init() {
 
     try {
       const mode = document.querySelector('input[name="export-mode"]:checked')?.value || "fx";
+      const layout = getSelectedExportLayout();
       const info = await exportComboSheet(
         engine,
         {
@@ -996,13 +1056,16 @@ async function init() {
           fps: Number($("export-fps").value) || 24,
           padding: Number($("export-padding").value) || 4,
           includeCharacters: mode === "all",
+          layout,
         },
         (pct) => {
           progFill.style.width = `${pct}%`;
           progText.textContent = `Đang kết xuất... ${pct}%`;
         }
       );
-      showToast(`Đã xuất ${info.frameCount} frame (${info.fw}×${info.fh}px) thành PNG + JSON!`);
+      showToast(
+        `Đã xuất ${info.frameCount} frame (${info.cols} cột × ${info.rows} hàng, ${info.sheetW}×${info.sheetH}px) thành PNG + JSON!`
+      );
       $("export-modal").classList.add("hidden");
     } catch (err) {
       errEl.textContent = String(err?.message || err);

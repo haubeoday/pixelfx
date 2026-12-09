@@ -23,9 +23,15 @@ function canvasToBlob(canvas) {
   });
 }
 
+const MAX_DIM = 16384;
+const PREFERRED_ROW_W = 4096;
+const FALLBACK_ROW_W = 8192;
+const SAFE_MAX_PIXELS = 134217728; // 128M px
+
 export async function exportComboSheet(engine, opts, onProgress = () => {}) {
   const fps = Math.max(6, Math.min(60, Number(opts.fps) || 24));
   const includeCharacters = !!opts.includeCharacters;
+  const layout = opts.layout === "strip" ? "strip" : "grid";
   const padding = Math.max(0, Number(opts.padding ?? 4));
   const baseName = (opts.filename || "combo_pixelfx").replace(/[^a-zA-Z0-9_-]+/g, "_") || "combo_pixelfx";
 
@@ -131,12 +137,42 @@ export async function exportComboSheet(engine, opts, onProgress = () => {}) {
 
   const fw = maxX - minX + 1;
   const fh = maxY - minY + 1;
-  const sheetW = fw * frameCount;
-  const sheetH = fh;
 
-  if (sheetW > 16384) {
+  let cols = frameCount;
+  let rows = 1;
+  if (layout === "grid") {
+    const maxColsLimit = Math.max(1, Math.floor(MAX_DIM / fw));
+    cols = Math.max(1, Math.min(frameCount, Math.floor(PREFERRED_ROW_W / fw)));
+    if (Math.ceil(frameCount / cols) * fh > MAX_DIM) {
+      cols = Math.max(1, Math.min(frameCount, Math.floor(FALLBACK_ROW_W / fw)));
+    }
+    if (Math.ceil(frameCount / cols) * fh > MAX_DIM) {
+      cols = Math.min(frameCount, maxColsLimit);
+    }
+    rows = Math.ceil(frameCount / cols);
+  }
+
+  const sheetW = fw * cols;
+  const sheetH = fh * rows;
+
+  if (layout === "strip" && sheetW > MAX_DIM) {
+    const recFps = Math.max(6, Math.floor(fps * (MAX_DIM / sheetW)));
     throw new Error(
-      `Sprite sheet quá rộng (${sheetW}px > 16384px). Hãy giảm FPS hoặc rút gọn độ trễ combo.`
+      `Sprite sheet 1 hàng quá rộng (${sheetW}px > ${MAX_DIM}px). Hãy chuyển sang "Tự động dạng lưới nhiều hàng" hoặc giảm FPS xuống ≤ ${recFps} FPS.`
+    );
+  }
+
+  if (sheetW > MAX_DIM || sheetH > MAX_DIM || sheetW * sheetH > SAFE_MAX_PIXELS) {
+    const maxFitFrames = Math.max(
+      1,
+      Math.min(
+        Math.floor(MAX_DIM / fw) * Math.floor(MAX_DIM / fh),
+        Math.floor(SAFE_MAX_PIXELS / Math.max(1, fw * fh))
+      )
+    );
+    const recFps = Math.max(6, Math.floor(maxFitFrames / Math.max(0.1, duration)));
+    throw new Error(
+      `Combo quá lớn cho trình duyệt (${frameCount} frame × ${fw}×${fh}px → lưới ${sheetW}×${sheetH}px). Hãy giảm FPS xuống ≤ ${recFps} FPS, thu ngắn thời lượng combo hoặc giảm Scale hiệu ứng.`
     );
   }
 
@@ -156,12 +192,15 @@ export async function exportComboSheet(engine, opts, onProgress = () => {}) {
 
   for (let i = 0; i < frameCount; i++) {
     tmpCtx.putImageData(captured[i], 0, 0);
-    const destX = i * fw;
-    sheetCtx.drawImage(tmpCanvas, minX, minY, fw, fh, destX, 0, fw, fh);
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const destX = col * fw;
+    const destY = row * fh;
+    sheetCtx.drawImage(tmpCanvas, minX, minY, fw, fh, destX, destY, fw, fh);
 
     const key = `${baseName}_${String(i).padStart(3, "0")}.png`;
     framesJson[key] = {
-      frame: { x: destX, y: 0, w: fw, h: fh },
+      frame: { x: destX, y: destY, w: fw, h: fh },
       rotated: false,
       trimmed: false,
       spriteSourceSize: { x: 0, y: 0, w: fw, h: fh },
@@ -181,16 +220,20 @@ export async function exportComboSheet(engine, opts, onProgress = () => {}) {
     frames: framesJson,
     meta: {
       app: "PixelFX Studio",
-      version: "2.0",
+      version: "3.0",
       image: `${baseName}.png`,
       format: "RGBA8888",
       size: { w: sheetW, h: sheetH },
+      grid: { cols, rows },
       scale: "1",
       pixelfx: {
         fps,
         frameCount,
         duration: Number(duration.toFixed(3)),
         frameSize: [fw, fh],
+        layout,
+        cols,
+        rows,
         pivot: [pivotX, pivotY],
         includeCharacters,
         viewMode: engine.viewMode,
@@ -207,5 +250,5 @@ export async function exportComboSheet(engine, opts, onProgress = () => {}) {
   triggerDownload(jsonBlob, `${baseName}.json`);
 
   onProgress(100);
-  return { frameCount, fw, fh, sheetW, sheetH, fps };
+  return { frameCount, fw, fh, sheetW, sheetH, cols, rows, layout, fps };
 }

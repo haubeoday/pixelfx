@@ -117,8 +117,27 @@
           </div>
         </section>
 
-        <!-- 2. THANH TIMELINE KEYFRAME + BẢNG THÔNG SỐ -->
+        <!-- 2. THANH TIMELINE KEYFRAME + THANH CÔNG CỤ + NGĂN KÉO THÔNG SỐ -->
         <section class="panel timeline-panel">
+          <div class="timeline-toolbar">
+            <div class="tl-tool-group">
+              <button type="button" id="btn-tl-trim-left" class="btn btn-sm btn-secondary" title="Cắt bỏ phần đầu bên trái kim thời gian (phím [ hoặc Q)" disabled>⫷ Cắt trái ([/Q)</button>
+              <button type="button" id="btn-tl-split" class="btn btn-sm btn-secondary" title="Chẻ đôi hiệu ứng tại kim thời gian (phím C)" disabled>✂ Cắt đôi (C)</button>
+              <button type="button" id="btn-tl-trim-right" class="btn btn-sm btn-secondary" title="Cắt bỏ phần đuôi bên phải kim thời gian (phím ] hoặc E)" disabled>Cắt phải (]/E) ⫸</button>
+            </div>
+            <div class="tl-tool-group">
+              <div class="tl-zoom-widget" title="Phóng to / Thu nhỏ Timeline (hoặc Cmd/Ctrl + cuộn chuột trên Timeline)">
+                <span>Zoom TL</span>
+                <button type="button" id="btn-tl-zoom-out" class="btn btn-sm btn-secondary" title="Thu nhỏ Timeline">−</button>
+                <input type="range" id="tl-zoom-slider" min="25" max="400" step="5" value="100" title="Phóng to / Thu nhỏ Timeline (25% – 400%)" />
+                <span class="mono-val" id="tl-zoom-val">100%</span>
+                <button type="button" id="btn-tl-zoom-in" class="btn btn-sm btn-secondary" title="Phóng to Timeline">+</button>
+                <button type="button" id="btn-tl-zoom-fit" class="btn btn-sm btn-secondary" title="Thu phóng vừa trọn toàn bộ combo">Vừa khung (Fit)</button>
+              </div>
+              <button type="button" id="btn-toggle-inspector" class="btn btn-sm btn-inspector-tab" title="Mở / Thu gọn bảng Thông số chiêu (hoặc bấm đúp vào thanh hiệu ứng)">⚙ Thông số chiêu</button>
+            </div>
+          </div>
+
           <div class="timeline-workspace">
             <div class="timeline-scroll" id="timeline-scroll">
               <div class="tl-ruler-row">
@@ -135,7 +154,13 @@
               </div>
             </div>
 
-            <aside class="inspector-panel" id="inspector-panel"></aside>
+            <aside class="inspector-drawer" id="inspector-drawer" aria-hidden="true">
+              <div class="inspector-drawer-head">
+                <span class="inspector-drawer-title">⚙ Thông số chiêu</span>
+                <button type="button" id="btn-close-inspector" class="btn-close" title="Thu gọn bảng thông số">&times;</button>
+              </div>
+              <div class="inspector-panel" id="inspector-panel"></div>
+            </aside>
           </div>
         </section>
       </main>
@@ -367,6 +392,11 @@
         <div class="export-radio-group">
           <label><input type="radio" name="export-mode" value="fx" checked /> Chỉ xuất hiệu ứng (nền trong suốt)</label>
           <label><input type="radio" name="export-mode" value="all" /> Xuất kèm cả nhân vật (nền trong suốt)</label>
+        </div>
+
+        <div class="export-radio-group">
+          <label><input type="radio" name="export-layout" value="grid" checked /> Tự động dạng lưới nhiều hàng (Khuyên dùng — không lo quá rộng)</label>
+          <label><input type="radio" name="export-layout" value="strip" /> 1 hàng ngang</label>
         </div>
 
         <div class="export-summary" id="export-summary"></div>
