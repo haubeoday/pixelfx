@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PixelFX Studio — Timeline &amp; Top-Down Sprite Sheet</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Thanh tiêu đề -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <h1>PixelFX Studio</h1>
+        <span class="brand-sub">Timeline Keyframe · Side-view &amp; Top-Down · Xuất Sprite Sheet</span>
+      </div>
+      <div class="topbar-actions">
+        <input type="file" id="recipe-file-input" accept=".json,application/json" hidden />
+        <button type="button" id="btn-load-recipe" class="btn btn-secondary">Mở Công Thức</button>
+        <button type="button" id="btn-save-recipe" class="btn btn-secondary">Lưu Công Thức (.json)</button>
+        <button type="button" id="btn-open-export" class="btn btn-primary">Xuất Combo (PNG + JSON)</button>
+      </div>
+    </header>
+
+    <!-- Bố cục 3 khu vực -->
+    <div class="workspace">
+      <main class="main-column">
+        <!-- 1. KHU VỰC SÂN KHẤU (Rộng rãi, không cắt mép) -->
+        <section class="panel stage-panel">
+          <div class="stage-toolbar">
+            <div class="toolbar-group">
+              <div class="segmented" role="group" aria-label="Chế độ góc nhìn">
+                <button type="button" id="btn-mode-side" class="seg-btn active">Ngang (Side-view)</button>
+                <button type="button" id="btn-mode-topdown" class="seg-btn">Từ trên xuống (Top-Down)</button>
+              </div>
+              <button type="button" id="btn-skin-hero" class="btn btn-chip hero-chip">Đổi Skin Nhân vật</button>
+              <button type="button" id="btn-skin-enemy" class="btn btn-chip enemy-chip">Đổi Skin Kẻ địch</button>
+              <button type="button" id="btn-reset-pos" class="btn btn-chip" title="Đưa Nhân vật và Kẻ địch về vị trí chuẩn">Căn giữa</button>
+            </div>
+
+            <div class="toolbar-group">
+              <div class="facing-widget" title="Xoay hướng nhân vật đang chọn (phím W/A/S/D)">
+                <select id="sel-active-char" class="mini-select" title="Chọn nhân vật để xoay hướng bằng W/A/S/D">
+                  <option value="hero">Nhân vật</option>
+                  <option value="enemy">Kẻ địch</option>
+                </select>
+                <button type="button" class="dir-btn" data-dir="up" title="Hướng Lên (W)">↑</button>
+                <button type="button" class="dir-btn" data-dir="left" title="Hướng Trái (A)">←</button>
+                <button type="button" class="dir-btn" data-dir="down" title="Hướng Xuống (S)">↓</button>
+                <button type="button" class="dir-btn" data-dir="right" title="Hướng Phải (D)">→</button>
+              </div>
+
+              <div class="zoom-widget" title="Thu phóng sân khấu (hoặc cuộn chuột trên sân khấu)">
+                <span>Zoom</span>
+                <input type="range" id="stage-zoom-slider" min="50" max="200" step="5" value="100" />
+                <span class="mono-val" id="stage-zoom-val">100%</span>
+                <button type="button" id="btn-zoom-reset" class="btn btn-sm btn-secondary">100%</button>
+              </div>
+
+              <label class="toggle-pill" title="Hiện hoặc khóa ẩn điểm tâm &amp; nhãn tên (phím tắt H)">
+                <input type="checkbox" id="chk-show-anchors" checked />
+                <span>Hiện điểm tâm (H)</span>
+              </label>
+              <label class="toggle-pill" title="Giả lập lao tới khi ra chiêu &amp; chớp trắng giật lùi khi trúng đòn">
+                <input type="checkbox" id="chk-simulate-hit" checked />
+                <span>Giả lập trúng đòn</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="stage-viewport" id="stage-viewport">
+            <div class="stage-canvas-wrap" id="stage-canvas-wrap">
+              <canvas id="stage-canvas" width="640" height="360"></canvas>
+            </div>
+            <div class="stage-hint" id="stage-hint">
+              Kéo nhân vật / điểm tâm (+) · Cuộn chuột để Zoom · Bấm ra ngoài để ẩn điểm tâm · Phím W/A/S/D xoay hướng
+            </div>
+          </div>
+
+          <!-- Thanh điều khiển phát -->
+          <div class="playback-bar">
+            <div class="play-controls">
+              <button type="button" id="btn-play" class="btn btn-accent">Chạy Combo (Space)</button>
+              <button type="button" id="btn-restart" class="btn btn-secondary btn-sm">Đầu</button>
+              <label class="inline-check">
+                <input type="checkbox" id="chk-loop" checked />
+                <span>Lặp lại</span>
+              </label>
+            </div>
+
+            <div class="timeline-scrubber-mini">
+              <span class="mono-time" id="time-readout">0.00s / 1.50s</span>
+            </div>
+
+            <div class="speed-wrap">
+              <label for="speed-slider">Tốc độ chung</label>
+              <input type="range" id="speed-slider" min="0.25" max="1.5" step="0.05" value="1" />
+              <span class="mono-val" id="speed-readout">1.00x</span>
+            </div>
+
+            <div class="juice-wrap">
+              <label class="inline-check" title="Hít các thanh hiệu ứng và keyframe vào bội số 0.05s">
+                <input type="checkbox" id="chk-snap" checked />
+                <span>Hít mốc 0.05s (Snap)</span>
+              </label>
+              <button type="button" id="btn-quick-shake" class="btn btn-sm btn-secondary">+ Rung màn hình</button>
+              <button type="button" id="btn-quick-hitstop" class="btn btn-sm btn-secondary">+ Khựng hình</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. THANH TIMELINE KEYFRAME + BẢNG THÔNG SỐ -->
+        <section class="panel timeline-panel">
+          <div class="timeline-workspace">
+            <div class="timeline-scroll" id="timeline-scroll">
+              <div class="tl-ruler-row">
+                <div class="tl-corner">Danh sách Track</div>
+                <div class="tl-ruler-wrap">
+                  <div class="tl-ruler" id="timeline-ruler"></div>
+                </div>
+              </div>
+              <div class="tl-tracks-wrap">
+                <div class="tl-playhead" id="timeline-playhead">
+                  <div class="playhead-cap"></div>
+                </div>
+                <div class="tl-tracks" id="timeline-tracks"></div>
+              </div>
+            </div>
+
+            <aside class="inspector-panel" id="inspector-panel"></aside>
+          </div>
+        </section>
+      </main>
+
+      <!-- 3. KHO HIỆU ỨNG -->
+      <aside class="panel library-panel">
+        <div class="library-header">
+          <div class="library-title-row">
+            <h2>Kho Hiệu Ứng</h2>
+            <span class="library-count" id="library-count">Đang tải...</span>
+          </div>
+          <input type="search" id="library-search" class="search-input" placeholder="Tìm nhanh (lửa, chém, nổ, phép...)" />
+          <div class="category-pills" id="library-categories"></div>
+        </div>
+        <div class="library-grid" id="library-grid"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Modal Đổi Skin (3 chế độ: Mặc định / Dán bộ phận / Dán nguyên người) -->
+  <div class="modal-backdrop hidden" id="skin-modal">
+    <div class="modal-card modal-skin">
+      <div class="modal-head">
+        <h3 id="skin-modal-title">Đổi Skin Nhân vật</h3>
+        <button type="button" class="btn-close" id="btn-close-skin">&times;</button>
+      </div>
+      <div class="modal-body skin-body">
+        <div class="skin-preview-col">
+          <div class="checkerboard-box">
+            <canvas id="skin-preview-canvas" width="192" height="192"></canvas>
+          </div>
+          <div class="preview-dir-row">
+            <span>Hướng:</span>
+            <button type="button" class="mini-rot preview-dir-btn" data-pdir="down">Trước</button>
+            <button type="button" class="mini-rot preview-dir-btn" data-pdir="up">Sau</button>
+            <button type="button" class="mini-rot preview-dir-btn" data-pdir="right">Phải</button>
+            <button type="button" class="mini-rot preview-dir-btn" data-pdir="left">Trái</button>
+          </div>
+          <button type="button" id="btn-preview-test-action" class="btn btn-sm btn-accent">Thử cử động / Đánh</button>
+          <div class="skin-preview-note" id="skin-preview-info">Hình nộm / Người rơm mặc định</div>
+        </div>
+
+        <div class="skin-controls-col">
+          <!-- Chọn 1 trong 3 chế độ -->
+          <div class="skin-mode-tabs" role="tablist">
+            <button type="button" class="skin-mode-btn active" data-smode="default">Mặc định (Hình nộm / Rơm)</button>
+            <button type="button" class="skin-mode-btn" data-smode="parts">Dán theo bộ phận</button>
+            <button type="button" class="skin-mode-btn" data-smode="full">Dán nguyên người lên rig</button>
+          </div>
+
+          <!-- Đổi màu trực tiếp cho Hình nộm / Người rơm (Hiện ở Mặc định & Dán bộ phận) -->
+          <div class="form-section" id="skin-panel-colors">
+            <div class="section-row-between">
+              <label class="form-label">Đổi màu trực tiếp cho Hình nộm / Người rơm</label>
+              <label class="inline-check">
+                <input type="checkbox" id="skin-custom-colors-enabled" />
+                <span>Bật tùy chỉnh màu</span>
+              </label>
+            </div>
+            <div class="color-pickers-row" id="hero-color-pickers">
+              <label>Màu da <input type="color" id="skin-color-skin" value="#f3c49d" /></label>
+              <label>Màu áo <input type="color" id="skin-color-shirt" value="#5f6f94" /></label>
+              <label>Màu quần <input type="color" id="skin-color-pants" value="#38334a" /></label>
+            </div>
+            <div class="color-pickers-row hidden" id="enemy-color-pickers">
+              <label>Màu rơm / bao <input type="color" id="skin-color-straw" value="#d2aa55" /></label>
+            </div>
+          </div>
+
+          <!-- Chế độ A: Dán theo từng bộ phận -->
+          <div class="form-section hidden" id="skin-panel-parts">
+            <label class="form-label">Chế độ A — Dán ảnh PNG lên từng khớp (giữ nguyên tay chân cử động)</label>
+
+            <div class="part-row">
+              <div class="part-top">
+                <span class="part-name">Đầu / Mặt / Mũ</span>
+                <input type="file" id="part-file-head" accept="image/png,image/*" />
+                <button type="button" id="part-clear-head" class="btn btn-sm btn-secondary">Xóa</button>
+              </div>
+              <div class="part-tune">
+                <label>Scale <input type="number" id="part-scale-head" min="0.2" max="3" step="0.05" value="1.00" /></label>
+                <label>Dịch X <input type="number" id="part-ox-head" min="-48" max="48" step="1" value="0" /></label>
+                <label>Dịch Y <input type="number" id="part-oy-head" min="-48" max="48" step="1" value="0" /></label>
+              </div>
+            </div>
+
+            <div class="part-row">
+              <div class="part-top">
+                <span class="part-name">Thân / Áo giáp</span>
+                <input type="file" id="part-file-torso" accept="image/png,image/*" />
+                <button type="button" id="part-clear-torso" class="btn btn-sm btn-secondary">Xóa</button>
+              </div>
+              <div class="part-tune">
+                <label>Scale <input type="number" id="part-scale-torso" min="0.2" max="3" step="0.05" value="1.00" /></label>
+                <label>Dịch X <input type="number" id="part-ox-torso" min="-48" max="48" step="1" value="0" /></label>
+                <label>Dịch Y <input type="number" id="part-oy-torso" min="-48" max="48" step="1" value="0" /></label>
+              </div>
+            </div>
+
+            <div class="part-row">
+              <div class="part-top">
+                <span class="part-name">Vũ khí (Tay cầm)</span>
+                <input type="file" id="part-file-weapon" accept="image/png,image/*" />
+                <button type="button" id="part-clear-weapon" class="btn btn-sm btn-secondary">Xóa</button>
+              </div>
+              <div class="part-tune">
+                <label>Scale <input type="number" id="part-scale-weapon" min="0.2" max="3" step="0.05" value="1.00" /></label>
+                <label>Dịch X <input type="number" id="part-ox-weapon" min="-48" max="48" step="1" value="0" /></label>
+                <label>Dịch Y <input type="number" id="part-oy-weapon" min="-48" max="48" step="1" value="0" /></label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Chế độ B: Dán nguyên người lên khung chuyển động -->
+          <div class="form-section hidden" id="skin-panel-full">
+            <label class="form-label">Chế độ B — Dán nguyên người lên khung chuyển động (PNG / Sprite Sheet)</label>
+            <div class="optional-files">
+              <div class="opt-file-item">
+                <span>Mặt trước (Xuống):</span>
+                <input type="file" id="skin-file-down" accept="image/png,image/*" />
+                <button type="button" id="btn-clear-down" class="btn btn-sm btn-secondary">Xóa</button>
+              </div>
+              <div class="opt-file-item">
+                <span>Sau lưng (Lên):</span>
+                <input type="file" id="skin-file-up" accept="image/png,image/*" />
+                <button type="button" id="btn-clear-up" class="btn btn-sm btn-secondary">Xóa</button>
+              </div>
+              <div class="opt-file-item">
+                <span>Nhìn nghiêng (Phải):</span>
+                <input type="file" id="skin-file-right" accept="image/png,image/*" />
+                <button type="button" id="btn-clear-right" class="btn btn-sm btn-secondary">Xóa</button>
+              </div>
+            </div>
+            <div class="hint-sub">Hướng Trái tự lật ngang từ ảnh Nhìn nghiêng (Phải). Nếu chỉ nạp 1 ảnh, hệ thống vẫn áp dụng đầy đủ nhún thở / lao tới / rung lắc.</div>
+            <div class="inline-fields">
+              <label>Số frame: <input type="number" id="skin-frames" class="num-input" min="1" max="64" step="1" value="1" /></label>
+              <label>FPS: <input type="number" id="skin-fps" class="num-input" min="1" max="60" step="1" value="8" /></label>
+              <label>Chỉnh chân Y: <input type="number" id="skin-foot-y" class="num-input" min="-40" max="40" step="1" value="0" /></label>
+            </div>
+            <label class="inline-check">
+              <input type="checkbox" id="skin-show-ghost" />
+              <span>Hiện bóng mờ hình nộm bên dưới để dễ căn tỷ lệ &amp; vị trí chân</span>
+            </label>
+            <div class="optional-files">
+              <div class="opt-file-item">
+                <span>Ảnh Ra đòn (tùy chọn):</span>
+                <input type="file" id="skin-file-attack" accept="image/png,image/*" />
+                <button type="button" id="btn-clear-attack" class="btn btn-sm btn-secondary">Xóa</button>
+              </div>
+              <div class="opt-file-item">
+                <span>Ảnh Trúng đòn (tùy chọn):</span>
+                <input type="file" id="skin-file-hit" accept="image/png,image/*" />
+                <button type="button" id="btn-clear-hit" class="btn btn-sm btn-secondary">Xóa</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tự động xóa nền màu (dùng chung cho Dán bộ phận & Dán nguyên người) -->
+          <div class="form-section hidden" id="skin-panel-chroma">
+            <label class="form-label">Tự động xóa nền màu (Chroma Key)</label>
+            <label class="inline-check">
+              <input type="checkbox" id="skin-chroma-enabled" checked />
+              <span>Bật tách nền màu thành trong suốt</span>
+            </label>
+            <div class="chroma-modes">
+              <label><input type="radio" name="chroma-mode" value="auto" checked /> Lấy màu góc trên-trái</label>
+              <label><input type="radio" name="chroma-mode" value="magenta" /> Hồng cánh sen (#FF00FF)</label>
+              <label><input type="radio" name="chroma-mode" value="custom" /> Tự chọn màu:
+                <input type="color" id="skin-chroma-color" value="#ff00ff" />
+              </label>
+            </div>
+            <label class="range-row">
+              <span>Độ ăn viền (Tolerance): <strong id="skin-tol-val">36</strong></span>
+              <input type="range" id="skin-chroma-tol" min="0" max="120" step="1" value="36" />
+            </label>
+          </div>
+
+          <!-- Tỷ lệ tổng thể & Lật mặt -->
+          <div class="form-section">
+            <label class="range-row">
+              <span>Tỷ lệ nhân vật (Scale): <strong id="skin-scale-val">1.00x</strong></span>
+              <input type="range" id="skin-scale" min="0.25" max="3" step="0.05" value="1" />
+            </label>
+            <label class="inline-check">
+              <input type="checkbox" id="skin-flip-x" />
+              <span>Lật mặt ngang (Flip X)</span>
+            </label>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" id="btn-skin-reset-all" class="btn btn-danger-outline">Về Hình Nộm / Người Rơm gốc</button>
+        <button type="button" id="btn-skin-done" class="btn btn-primary">Xong &amp; Lưu</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Xuất Combo -->
+  <div class="modal-backdrop hidden" id="export-modal">
+    <div class="modal-card modal-export">
+      <div class="modal-head">
+        <h3>Xuất Combo Sprite Sheet (PNG + JSON)</h3>
+        <button type="button" class="btn-close" id="btn-close-export">&times;</button>
+      </div>
+      <div class="modal-body export-body">
+        <label class="field-block">
+          <span>Tên file xuất ra</span>
+          <input type="text" id="export-filename" class="text-input" value="combo_pixelfx" />
+        </label>
+
+        <div class="inline-fields">
+          <label class="field-block">
+            <span>FPS xuất (khuyên dùng 24 hoặc 30)</span>
+            <input type="number" id="export-fps" class="num-input" min="6" max="60" step="1" value="24" />
+          </label>
+          <label class="field-block">
+            <span>Khoảng đệm viền (px)</span>
+            <input type="number" id="export-padding" class="num-input" min="0" max="32" step="1" value="4" />
+          </label>
+        </div>
+
+        <div class="export-radio-group">
+          <label><input type="radio" name="export-mode" value="fx" checked /> Chỉ xuất hiệu ứng (nền trong suốt)</label>
+          <label><input type="radio" name="export-mode" value="all" /> Xuất kèm cả nhân vật (nền trong suốt)</label>
+        </div>
+
+        <div class="export-summary" id="export-summary"></div>
+
+        <div class="progress-wrap hidden" id="export-progress-wrap">
+          <div class="progress-bar"><div class="progress-fill" id="export-progress-fill"></div></div>
+          <span class="progress-text" id="export-progress-text">Đang kết xuất... 0%</span>
+        </div>
+        <div class="export-error hidden" id="export-error"></div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" id="btn-cancel-export" class="btn btn-secondary">Đóng</button>
+        <button type="button" id="btn-start-export" class="btn btn-primary">Xuất &amp; Tải PNG + JSON</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script>
+    if (location.protocol === "file:") {
+      const box = document.createElement("div");
+      box.style.cssText =
+        "position:fixed;inset:0;z-index:9999;background:rgba(10,12,18,0.96);color:#f8fafc;display:flex;align-items:center;justify-content:center;padding:24px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;";
+      box.innerHTML =
+        '<div style="max-width:520px;background:#141926;border:1px solid #3a4763;border-radius:12px;padding:20px 24px;line-height:1.55;">' +
+        '<h2 style="margin:0 0 10px;font-size:17px;color:#fbbf24;">Không mở trực tiếp bằng file:// trên Chrome</h2>' +
+        '<p style="margin:0 0 12px;font-size:13px;color:#cbd5e1;">Chrome chặn nạp module JS khi mở file HTML trực tiếp từ Finder. Hãy bấm vào đường dẫn local bên dưới (hoặc bấm đúp file <code>Mo_PixelFX_Studio.command</code> trong thư mục gốc):</p>' +
+        '<p style="margin:0 0 14px;"><a href="http://127.0.0.1:8765/studio/" style="display:inline-block;padding:8px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;font-weight:600;">Mở PixelFX Studio tại http://127.0.0.1:8765/studio/</a></p>' +
+        '<p style="margin:0;font-size:11.5px;color:#8f9bb3;">Mẹo: Nếu liên kết chưa vào được, hãy mở <code>Mo_PixelFX_Studio.command</code> để khởi động server cục bộ.</p>' +
+        "</div>";
+      document.body.appendChild(box);
+    }
+  </script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
